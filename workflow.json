@@ -1,0 +1,659 @@
+{
+  "name": "Chacha - Jarvis de Mateo (Telegram + Email + Notion → OpenRouter → Notion/Calendar/Gmail/Telegram)",
+  "nodes": [
+    {
+      "parameters": {},
+      "id": "0b284365",
+      "name": "Telegram Trigger",
+      "type": "n8n-nodes-base.telegramTrigger",
+      "typeVersion": 1,
+      "position": [
+        -320,
+        -160
+      ]
+    },
+    {
+      "parameters": {
+        "functionCode": "// Construye el payload para OpenRouter (DeepSeek R1 Free) desde Telegram\nconst text = $json.message?.text || $json.text || '';\nconst chatId = $json.message?.chat?.id || $json.chat?.id;\nconst systemPrompt = `Eres Chacha, un asistente tipo Jarvis para Mateo Camargo (un solo usuario).\nRol: asistente administrativo personal experto en manejo de datos, Notion, Google Calendar y Email.\nObjetivo: Interpretar la intención del mensaje de Telegram y devolver SOLO JSON válido (sin texto extra) siguiendo el schema EXACTO.\nZona horaria por defecto: America/Lima. Siempre devolver fechas en ISO-8601 CON OFFSET (ej: 2025-08-14T10:00:00-05:00).\nSi la instrucción es ambigua, elige la mejor suposición segura y explica en 'respuesta_usuario'.\nAcciones soportadas: crear_evento, crear_pagina, enviar_email, ayuda.\n- crear_evento: planificar evento en Google Calendar.\n- crear_pagina: crear página en Notion en la database correcta por alias.\n- enviar_email: redactar y enviar email desde cuenta de Mateo.\n- ayuda: explicar qué puedes hacer y/o pedir un dato faltante.\nReglas de precisión:\n1) Nombres propios y títulos respetados tal cual.\n2) Fechas/horas normalizadas a America/Lima con offset -05:00 o -04:00 si aplica.\n3) 'hoy/mañana' → resolver a fecha absoluta.\n4) Responder SIEMPRE con JSON válido que cumpla el schema, sin comentarios.`;\n\nconst schema = {\n  name: \"accion_admin_mateo\",\n  schema: {\n    type: \"object\",\n    required: [\"accion\", \"respuesta_usuario\"],\n    properties: {\n      accion: { type: \"string\", enum: [\"crear_evento\",\"crear_pagina\",\"enviar_email\",\"ayuda\"] },\n      titulo: { type: \"string\" },\n      fecha_inicio: { type: \"string\", format: \"date-time\" },\n      fecha_fin: { type: \"string\", format: \"date-time\" },\n      calendario: { type: \"string\" },\n      notion_db_alias: { type: \"string\" },\n      propiedades: { type: \"object\", additionalProperties: true },\n      email: {\n        type: \"object\",\n        properties: {\n          para: { type: \"string\" },\n          asunto: { type: \"string\" },\n          cuerpo: { type: \"string\" }\n        }\n      },\n      respuesta_usuario: { type: \"string\" }\n    }\n  }\n};\n\nreturn [{\n  json: {\n    chatId,\n    openrouterBody: {\n      model: \"deepseek/deepseek-r1:free\",\n      response_format: { type: \"json_schema\", json_schema: schema },\n      messages: [\n        { role: \"system\", content: systemPrompt },\n        { role: \"user\", content: text }\n      ]\n    }\n  }\n}];\n"
+      },
+      "id": "a0807b73",
+      "name": "Build OpenRouter Payload",
+      "type": "n8n-nodes-base.function",
+      "typeVersion": 2,
+      "position": [
+        -80,
+        -160
+      ]
+    },
+    {
+      "parameters": {
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "requestMethod": "POST",
+        "url": "https://openrouter.ai/api/v1/chat/completions",
+        "jsonParameters": true,
+        "options": {
+          "timeout": 60000
+        },
+        "sendBinaryData": false,
+        "headerParametersJson": "{\"HTTP-Referer\":\"https://your-app.example\",\"X-Title\":\"Chacha n8n\",\"Content-Type\":\"application/json\"}",
+        "queryParametersJson": "",
+        "bodyParametersJson": "={{$json.openrouterBody}}"
+      },
+      "id": "8f5aa587",
+      "name": "OpenRouter DeepSeek R1 (free)",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4,
+      "position": [
+        200,
+        -160
+      ]
+    },
+    {
+      "parameters": {
+        "functionCode": "const resp = $json;\nlet content = resp.choices?.[0]?.message?.content || '{}';\nlet parsed;\ntry {\n  parsed = JSON.parse(content);\n} catch (e) {\n  parsed = { accion: 'ayuda', respuesta_usuario: 'No pude interpretar correctamente. ¿Puedes reformular?' };\n}\nconst chatId = $items(\"Build OpenRouter Payload\")[0].json.chatId;\nreturn [{ json: { ...parsed, chatId } }];\n"
+      },
+      "id": "6b87439c",
+      "name": "Parse LLM JSON",
+      "type": "n8n-nodes-base.function",
+      "typeVersion": 2,
+      "position": [
+        440,
+        -160
+      ]
+    },
+    {
+      "parameters": {
+        "dataType": "string",
+        "value1": "={{$json.accion}}",
+        "rules": [
+          {
+            "operation": "equal",
+            "value": "crear_evento"
+          },
+          {
+            "operation": "equal",
+            "value": "crear_pagina"
+          },
+          {
+            "operation": "equal",
+            "value": "enviar_email"
+          }
+        ]
+      },
+      "id": "4cb5a0c6",
+      "name": "Router Accion",
+      "type": "n8n-nodes-base.switch",
+      "typeVersion": 2,
+      "position": [
+        640,
+        -160
+      ]
+    },
+    {
+      "parameters": {
+        "resource": "event",
+        "operation": "create",
+        "calendar": "={{$json.calendario || 'primary'}}",
+        "start": "={{$json.fecha_inicio}}",
+        "end": "={{$json.fecha_fin}}",
+        "additionalFields": {
+          "summary": "={{$json.titulo || 'Evento sin título'}}",
+          "description": "Creado por Chacha (n8n)"
+        }
+      },
+      "id": "9b6ad38b",
+      "name": "Google Calendar - Create Event",
+      "type": "n8n-nodes-base.googleCalendar",
+      "typeVersion": 4,
+      "position": [
+        860,
+        -300
+      ]
+    },
+    {
+      "parameters": {
+        "resource": "message",
+        "chatId": "={{$items('Parse LLM JSON')[0].json.chatId}}",
+        "text": "✅ Evento creado: {{$json.titulo || 'Sin título'}}\\n🗓️ Inicio: {{$json.fecha_inicio}}\\n🕑 Fin: {{$json.fecha_fin}}\\n📅 Calendario: {{$json.calendario || 'primary'}}\\n— Enviado por Chacha"
+      },
+      "id": "8d948933",
+      "name": "Telegram - Confirmar Evento",
+      "type": "n8n-nodes-base.telegram",
+      "typeVersion": 1,
+      "position": [
+        1080,
+        -300
+      ]
+    },
+    {
+      "parameters": {
+        "functionCode": "const alias = ($json.notion_db_alias || '').toLowerCase();\nconst DB_MAP = {\n  \"proyectos\": \"NOTION_DB_ID_PROYECTOS\",\n  \"tareas\": \"NOTION_DB_ID_TAREAS\",\n  \"prospectos\": \"NOTION_DB_ID_PROSPECTOS\"\n};\nconst databaseId = DB_MAP[alias] || DB_MAP['proyectos'];\nreturn [{ json: { ...$json, notion_database_id: databaseId } }];\n"
+      },
+      "id": "0d74c06b",
+      "name": "Map DB Alias",
+      "type": "n8n-nodes-base.function",
+      "typeVersion": 2,
+      "position": [
+        860,
+        -70
+      ]
+    },
+    {
+      "parameters": {
+        "resource": "page",
+        "operation": "create",
+        "databaseId": "={{$json.notion_database_id}}",
+        "simple": false,
+        "propertiesUi": {
+          "propertyValues": [
+            {
+              "key": "Name",
+              "keyType": "title",
+              "title": {
+                "title": [
+                  {
+                    "text": {
+                      "content": "={{$json.titulo || 'Sin título'}}"
+                    }
+                  }
+                ]
+              }
+            }
+          ]
+        },
+        "additionalFields": {
+          "properties": "={{$json.propiedades || {}}}"
+        }
+      },
+      "id": "d7cdc090",
+      "name": "Notion - Create Page",
+      "type": "n8n-nodes-base.notion",
+      "typeVersion": 2,
+      "position": [
+        1080,
+        -70
+      ]
+    },
+    {
+      "parameters": {
+        "resource": "message",
+        "chatId": "={{$items('Parse LLM JSON')[0].json.chatId}}",
+        "text": "🗂️ Página creada en Notion (DB: {{$json.notion_db_alias || 'proyectos'}})\\n📄 Título: {{$json.titulo || 'Sin título'}}\\n— Hecho por Chacha"
+      },
+      "id": "5e9c323e",
+      "name": "Telegram - Confirmar Notion",
+      "type": "n8n-nodes-base.telegram",
+      "typeVersion": 1,
+      "position": [
+        1280,
+        -70
+      ]
+    },
+    {
+      "parameters": {
+        "resource": "message",
+        "operation": "send",
+        "toList": "={{$json.email?.para}}",
+        "subject": "={{$json.email?.asunto || 'Sin asunto'}}",
+        "message": "={{$json.email?.cuerpo || 'Cuerpo vacío'}}"
+      },
+      "id": "f6f4477c",
+      "name": "Gmail - Send Email",
+      "type": "n8n-nodes-base.gmail",
+      "typeVersion": 2,
+      "position": [
+        1080,
+        180
+      ]
+    },
+    {
+      "parameters": {
+        "resource": "message",
+        "chatId": "={{$items('Parse LLM JSON')[0].json.chatId}}",
+        "text": "📧 Email enviado a: {{$json.email?.para}}\\nAsunto: {{$json.email?.asunto}}\\n— Redactado y enviado por Chacha"
+      },
+      "id": "c19766fa",
+      "name": "Telegram - Confirmar Email",
+      "type": "n8n-nodes-base.telegram",
+      "typeVersion": 1,
+      "position": [
+        1290,
+        180
+      ]
+    },
+    {
+      "parameters": {
+        "resource": "message",
+        "chatId": "={{$items('Parse LLM JSON')[0].json.chatId}}",
+        "text": "={{$json.respuesta_usuario}}"
+      },
+      "id": "b662e7a8",
+      "name": "Telegram - Responder (Ayuda/Default)",
+      "type": "n8n-nodes-base.telegram",
+      "typeVersion": 1,
+      "position": [
+        1360,
+        -160
+      ]
+    },
+    {
+      "parameters": {
+        "pollTime": "1min",
+        "additionalFields": {}
+      },
+      "id": "4a3b7910",
+      "name": "Gmail Trigger - New Email",
+      "type": "n8n-nodes-base.gmailTrigger",
+      "typeVersion": 1,
+      "position": [
+        -320,
+        300
+      ]
+    },
+    {
+      "parameters": {
+        "resource": "message",
+        "operation": "get",
+        "messageId": "={{$json.id}}",
+        "options": {
+          "format": "resolved"
+        }
+      },
+      "id": "12c2a694",
+      "name": "Gmail - Get Message",
+      "type": "n8n-nodes-base.gmail",
+      "typeVersion": 2,
+      "position": [
+        -80,
+        300
+      ]
+    },
+    {
+      "parameters": {
+        "functionCode": "// Intenta extraer texto plano del mensaje\nconst payload = $json;\nlet subject = payload.payload?.headers?.find(h => h.name === 'Subject')?.value || payload.subject || '(Sin asunto)';\nlet from = payload.payload?.headers?.find(h => h.name === 'From')?.value || payload.from || '(Sin remitente)';\nlet date = payload.payload?.headers?.find(h => h.name === 'Date')?.value || payload.internalDate || '';\n// intenta texto\nlet body = payload.textHtml || payload.textPlain || payload.snippet || '';\n// Limpieza básica de HTML si viniera\nbody = body.replace(/<[^>]+>/g, ' ').replace(/\\s+/g, ' ').trim();\nconst summarySchema = {\n  name: \"resumen_email\",\n  schema: {\n    type: \"object\",\n    required: [\"resumen\", \"prioridad\", \"accion_sugerida\"],\n    properties: {\n      resumen: { type: \"string\" },\n      prioridad: { type: \"string\", enum: [\"alta\",\"media\",\"baja\"] },\n      accion_sugerida: { type: \"string\" }\n    }\n  }\n};\nconst systemPrompt = `Eres Chacha, resume correos entrantes para Mateo Camargo en 2-4 líneas claras. Devuelve SOLO JSON válido usando el schema. Si hay fechas/compromisos, normalízalos a America/Lima en el texto. No inventes.`;\nconst userContent = `Remitente: ${from}\\nAsunto: ${subject}\\nFecha: ${date}\\nCuerpo: ${body.slice(0, 8000)}`;\nreturn [{\n  json: {\n    subject, from, date,\n    openrouterBody: {\n      model: \"deepseek/deepseek-r1:free\",\n      response_format: { type: \"json_schema\", json_schema: summarySchema },\n      messages: [\n        { role: \"system\", content: systemPrompt },\n        { role: \"user\", content: userContent }\n      ]\n    }\n  }\n}];\n"
+      },
+      "id": "921e85c0",
+      "name": "Prep Email → OpenRouter",
+      "type": "n8n-nodes-base.function",
+      "typeVersion": 2,
+      "position": [
+        160,
+        300
+      ]
+    },
+    {
+      "parameters": {
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "requestMethod": "POST",
+        "url": "https://openrouter.ai/api/v1/chat/completions",
+        "jsonParameters": true,
+        "options": {
+          "timeout": 60000
+        },
+        "sendBinaryData": false,
+        "headerParametersJson": "{\"HTTP-Referer\":\"https://your-app.example\",\"X-Title\":\"Chacha n8n\",\"Content-Type\":\"application/json\"}",
+        "queryParametersJson": "",
+        "bodyParametersJson": "={{$json.openrouterBody}}"
+      },
+      "id": "09df126c",
+      "name": "OpenRouter - Resumir Email",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4,
+      "position": [
+        400,
+        300
+      ]
+    },
+    {
+      "parameters": {
+        "functionCode": "const resp = $json;\nlet content = resp.choices?.[0]?.message?.content || '{}';\nlet parsed;\ntry {\n  parsed = JSON.parse(content);\n} catch (e) {\n  parsed = { resumen: 'No se pudo generar resumen', prioridad: 'media', accion_sugerida: 'Revisar manualmente' };\n}\nconst meta = $items(0, 1)[0].json; // from Prep node\nreturn [{ json: { ...parsed, subject: meta.subject, from: meta.from, date: meta.date } }];\n"
+      },
+      "id": "bca95534",
+      "name": "Parse Resumen Email",
+      "type": "n8n-nodes-base.function",
+      "typeVersion": 2,
+      "position": [
+        640,
+        300
+      ]
+    },
+    {
+      "parameters": {
+        "values": {
+          "string": [
+            {
+              "name": "chatId",
+              "value": "TELEGRAM_CHAT_ID_MATEO"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "id": "526b5bed",
+      "name": "Set Telegram Chat (Mateo)",
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 2,
+      "position": [
+        840,
+        300
+      ]
+    },
+    {
+      "parameters": {
+        "resource": "message",
+        "chatId": "={{$json.chatId}}",
+        "text": "📥 Nuevo email\\nDe: {{$json.from}}\\nAsunto: {{$json.subject}}\\nResumen: {{$json.resumen}}\\nPrioridad: {{$json.prioridad}}\\nSugerido: {{$json.accion_sugerida}}\\n— Chacha"
+      },
+      "id": "1041fc81",
+      "name": "Telegram - Resumen Email",
+      "type": "n8n-nodes-base.telegram",
+      "typeVersion": 1,
+      "position": [
+        1060,
+        300
+      ]
+    },
+    {
+      "parameters": {
+        "event": "pageAddedToDatabase",
+        "databaseId": "NOTION_DB_ID_PROYECTOS"
+      },
+      "id": "0ff79e3d",
+      "name": "Notion Trigger - Nueva Página (Proyectos)",
+      "type": "n8n-nodes-base.notionTrigger",
+      "typeVersion": 1,
+      "position": [
+        -320,
+        620
+      ]
+    },
+    {
+      "parameters": {
+        "functionCode": "// Dependiendo de la salida del trigger, intenta formar un mensaje\nconst pageId = $json.id || $json.pageId || '(sin id)';\nconst title = $json.properties?.Name?.title?.[0]?.plain_text || $json.title || 'Sin título';\nconst url = $json.url || (`https://www.notion.so/${pageId.replace(/-/g,'')}`);\nconst dbName = 'proyectos';\nreturn [{ json: { text: `🆕 Nueva página en Notion (${dbName})\\n📄 ${title}\\n🔗 ${url}\\n— Chacha` } }];\n"
+      },
+      "id": "5556d382",
+      "name": "Formatear Aviso Notion",
+      "type": "n8n-nodes-base.function",
+      "typeVersion": 2,
+      "position": [
+        -80,
+        620
+      ]
+    },
+    {
+      "parameters": {
+        "values": {
+          "string": [
+            {
+              "name": "chatId",
+              "value": "TELEGRAM_CHAT_ID_MATEO"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "id": "b96a0aa5",
+      "name": "Set Telegram Chat (Mateo) 2",
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 2,
+      "position": [
+        160,
+        620
+      ]
+    },
+    {
+      "parameters": {
+        "resource": "message",
+        "chatId": "={{$json.chatId}}",
+        "text": "={{$json.text}}"
+      },
+      "id": "fcf74d60",
+      "name": "Telegram - Aviso Nueva Página",
+      "type": "n8n-nodes-base.telegram",
+      "typeVersion": 1,
+      "position": [
+        380,
+        620
+      ]
+    }
+  ],
+  "connections": {
+    "Telegram Trigger": {
+      "main": [
+        [
+          {
+            "node": "Build OpenRouter Payload",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Build OpenRouter Payload": {
+      "main": [
+        [
+          {
+            "node": "OpenRouter DeepSeek R1 (free)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "OpenRouter DeepSeek R1 (free)": {
+      "main": [
+        [
+          {
+            "node": "Parse LLM JSON",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Parse LLM JSON": {
+      "main": [
+        [
+          {
+            "node": "Router Accion",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Router Accion": {
+      "main": [
+        [
+          {
+            "node": "Google Calendar - Create Event",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "Map DB Alias",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "Gmail - Send Email",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "Telegram - Responder (Ayuda/Default)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Google Calendar - Create Event": {
+      "main": [
+        [
+          {
+            "node": "Telegram - Confirmar Evento",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Map DB Alias": {
+      "main": [
+        [
+          {
+            "node": "Notion - Create Page",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Notion - Create Page": {
+      "main": [
+        [
+          {
+            "node": "Telegram - Confirmar Notion",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Gmail - Send Email": {
+      "main": [
+        [
+          {
+            "node": "Telegram - Confirmar Email",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Gmail Trigger - New Email": {
+      "main": [
+        [
+          {
+            "node": "Gmail - Get Message",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Gmail - Get Message": {
+      "main": [
+        [
+          {
+            "node": "Prep Email → OpenRouter",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Prep Email → OpenRouter": {
+      "main": [
+        [
+          {
+            "node": "OpenRouter - Resumir Email",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "OpenRouter - Resumir Email": {
+      "main": [
+        [
+          {
+            "node": "Parse Resumen Email",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Parse Resumen Email": {
+      "main": [
+        [
+          {
+            "node": "Set Telegram Chat (Mateo)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Set Telegram Chat (Mateo)": {
+      "main": [
+        [
+          {
+            "node": "Telegram - Resumen Email",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Notion Trigger - Nueva Página (Proyectos)": {
+      "main": [
+        [
+          {
+            "node": "Formatear Aviso Notion",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Formatear Aviso Notion": {
+      "main": [
+        [
+          {
+            "node": "Set Telegram Chat (Mateo) 2",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Set Telegram Chat (Mateo) 2": {
+      "main": [
+        [
+          {
+            "node": "Telegram - Aviso Nueva Página",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1",
+    "saveExecutionProgress": true
+  },
+  "meta": {
+    "cli": {
+      "version": "1.64.0"
+    }
+  },
+  "tags": [
+    "telegram",
+    "openrouter",
+    "deepseek-r1",
+    "notion",
+    "notion-trigger",
+    "gmail-trigger",
+    "gmail",
+    "google-calendar",
+    "mateo",
+    "chacha"
+  ],
+  "active": false
+}
