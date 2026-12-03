@@ -27,9 +27,11 @@ Chat trigger ──▶ LLM agent (router) ──▶ ┌─ Calendar tool (Google
 ## Stack
 n8n · OpenAI (LLM agent + tools) · Google Calendar · Gmail · Notion · Telegram (swappable channel)
 
+> The LLM step is OpenAI-compatible, so any provider can plug in. My production bots run GLM-5.3-flash through Ollama Cloud.
+
 ## Run it
 1. Import `workflow.json` into your n8n.
-2. Copy `.env.example` → set your own credentials in n8n's Credentials manager (this template ships none).
+2. Set your own credentials in n8n's Credentials manager (this template ships none).
 3. Connect Google Calendar, Gmail, Notion, and your chat channel.
 4. Activate. Message your bot: *"Schedule a call tomorrow at 3pm"* / *"What's on my calendar Friday?"* / *"Note: idea for the landing page."*
 
@@ -40,4 +42,4 @@ n8n · OpenAI (LLM agent + tools) · Google Calendar · Gmail · Notion · Teleg
 ## License
 MIT — use it, fork it, build on it.
 
-— **Mateo Camargo** · AI Automation Engineer · [LinkedIn](https://linkedin.com/in/mateo-camargo) · [site](https://synthory.notion.site/mateo-camargo)
+— **Mateo Camargo** · AI Automation Engineer · [LinkedIn](https://linkedin.com/in/mateo-camargo) · [site](https://mateo-camargo.com)
